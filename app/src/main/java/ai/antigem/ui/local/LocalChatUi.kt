@@ -540,13 +540,18 @@ fun LocalModelPicker(backend: LocalChatBackend, onDismiss: () -> Unit) {
 @Composable
 internal fun LocalAgentSettingsScreen(section: SettingsSection, open: (SettingsSection) -> Unit, refresh: () -> Unit) {
     val context = LocalContext.current
+    // The MCP page is a lazy list of its own (SettingsList); every other Local page scrolls as a whole
+    // inside AgentColumn. A LazyColumn inside that scrollable Column is measured with infinite height.
+    if (section == SettingsSection.LOCAL_MCP) {
+        LocalMcpPage()
+        return
+    }
     ai.antigem.ui.settings.agents.AgentColumn {
         when (section) {
             SettingsSection.LOCAL_DEFAULTS -> {
                 val prefs = remember(context) { LocalAgentPreferences.get(context) }
                 LocalChatSettingsPanel(prefs, model = null)
             }
-            SettingsSection.LOCAL_MCP -> LocalMcpPage()
             else -> LocalModelsPage(section == SettingsSection.LOCAL_RUNTIME, open, refresh)
         }
     }
