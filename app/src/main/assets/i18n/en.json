@@ -10204,6 +10204,7 @@
     "local.mcp.enabled": "Enabled",
     "local.mcp.enabledServers": "Enabled servers ({count})",
     "local.mcp.noServersYet": "None enabled yet. Pick one from Quick presets above.",
+    "local.mcp.serverListHint": "Turn on the servers the on-device model may use. Browser reads live web pages; Terminal runs scripts; Android automation opens apps and controls the phone.",
     "local.mcp.customServer": "Installed MCP server",
     "local.mcp.maxToolCalls": "Max tool calls per answer",
     "local.mcp.maxToolCallsHint": "How many tools one answer may call before it must reply.",
