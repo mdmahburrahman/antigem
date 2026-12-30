@@ -11,6 +11,7 @@ import ai.antigem.ui.settings.components.SettingsList
 import ai.antigem.ui.settings.components.SettingsSwitch
 import ai.antigem.ui.settings.search.SearchableSetting
 import ai.antigem.ui.settings.search.searchableSetting
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
