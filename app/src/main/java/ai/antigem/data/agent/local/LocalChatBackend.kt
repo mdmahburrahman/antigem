@@ -9,7 +9,7 @@ import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
 import ai.antigem.data.agent.local.LocalMcpBridge
 import org.json.JSONObject
-import java.util.concurrent.CompletableDeferred
+import kotlinx.coroutines.CompletableDeferred
 import ai.antigem.data.localllm.LocalLlmBridgeClient
 import ai.antigem.data.localllm.LocalLlmEngine
 import ai.antigem.data.localllm.LocalLlmModel
