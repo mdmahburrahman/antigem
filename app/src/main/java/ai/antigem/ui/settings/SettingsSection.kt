@@ -148,6 +148,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
     LOCAL_RUNTIME({ L.local.modelsPage.runtime }, { L.local.modelsPage.theGpuIsMuchFasterIf }),
     LOCAL_MODELS({ L.local.modelsPage.models }, { L.local.modelsPage.downloadedModelsShowInTheModel }),
     LOCAL_DEFAULTS({ L.settings.agents.defaults }, { L.local.chatUi.temperatureTopKAndTopP }),
+    LOCAL_MCP({ L.local.mcp.title }, { L.local.mcp.subtitle }),
     LOCAL({ L.common.onDevice }, { L.settings.dialog.modelsOnThisPhonesGpuChat }),
     DSH({ L.common.deepseekHarness }, { L.settings.dialog.installProvidersAndKeysMcpServers }),
     /** One DeepSeek Harness page (which one: the agent page enum). */
@@ -288,7 +289,7 @@ enum class SettingsSection(private val titleText: () -> String, private val subt
         TERMINAL_GESTURES, TERMINAL_LINUX -> TERMINAL
         TERMINAL_KEYS -> TERMINAL_KEYBOARD
         TERMUX_SUPPORT -> TERMINAL_LINUX
-        LOCAL_RUNTIME, LOCAL_MODELS, LOCAL_DEFAULTS -> LOCAL
+        LOCAL_RUNTIME, LOCAL_MODELS, LOCAL_DEFAULTS, LOCAL_MCP -> LOCAL
         AGY_RULES, AGY_PROJECTS, AGY_APPROVAL -> COMMANDS
         AGY_ACCOUNT, AGY_ACCOUNTS, AGY_PROVIDER, AGY_PRIVACY, AGY_CLI, AGY_CLOUD, AGY_VOICE, MCP, AGY_MCP_CATALOG, SKILLS_PLUGINS, AGY_PLUGINS, COMMANDS -> ANTIGRAVITY
         CLAUDE_PAGE -> CLAUDE

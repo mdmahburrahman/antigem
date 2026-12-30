@@ -109,7 +109,7 @@ internal class SettingsSearchIndex(entries: List<SettingsIndexEntry>) {
             "COMMANDS" -> listOf("AGY_RULES", "AGY_PROJECTS", "AGY_APPROVAL")
             "AGY_CLI" -> listOf("AGY_ACCOUNT", "AGY_ACCOUNTS", "AGY_PRIVACY")
             "AGENT_MEMORY" -> listOf("MEMORY_LIST")
-            "LOCAL" -> listOf("LOCAL_DEFAULTS")
+            "LOCAL" -> listOf("LOCAL_DEFAULTS", "LOCAL_MCP")
             "SERVERS" -> listOf("SERVER_ADDRESSES", "SERVER_SSH", "SERVER_CONTROL", "SERVER_FORWARDS", "SERVER_SECURITY", "SERVER_PATHS", "APP_RESET")
             "UBUNTU_CHROOT" -> listOf("UBUNTU_SESSION", "UBUNTU_STORAGE", "UBUNTU_NETWORK", "UBUNTU_PACKAGES", "UBUNTU_BACKUP", "UBUNTU_MAINTENANCE")
             "GITHUB" -> listOf("GITHUB_ACCOUNT", "GITHUB_IDENTITY", "GITHUB_REPOS")

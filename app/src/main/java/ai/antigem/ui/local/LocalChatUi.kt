@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Tune
@@ -115,6 +116,8 @@ fun LocalControlsStrip(backend: LocalChatBackend) {
     val settings by backend.prefs.settings.collectAsState()
     val streaming by backend.isStreaming.collectAsState()
     val messages by backend.messages.collectAsState()
+    val pendingApproval by backend.pendingApproval.collectAsState()
+    val notice by backend.notice.collectAsState()
     val model = status?.models?.firstOrNull { it.id == selected && it.installed }
     val ctx = model?.context ?: 0
     var contextOpen by remember(ai.antigem.ui.components.LocalChatKey.current) { mutableStateOf(false) }
@@ -135,6 +138,9 @@ fun LocalControlsStrip(backend: LocalChatBackend) {
             Toggle(L.local.chatUi.thinking, Icons.Outlined.Lightbulb, settings.thinking) { enabled ->
                 backend.prefs.update { it.copy(thinking = enabled) }
             }
+        }
+        Toggle(L.local.mcp.tools, Icons.Outlined.Hub, settings.mcpEnabled) { enabled ->
+            backend.prefs.update { it.copy(mcpEnabled = enabled) }
         }
         UsageActions(controls)
         if (messages.size > 1) {
@@ -181,6 +187,49 @@ fun LocalControlsStrip(backend: LocalChatBackend) {
             dismissButton = { TextButton(onClick = { confirmCompact = false }) { Text(L.local.chatUi.cancel) } }
         )
     }
+    if (notice != null) {
+        Text(notice.orEmpty(), fontSize = 11.5.sp, color = LocalAccent, modifier = Modifier.padding(top = 4.dp))
+    }
+    pendingApproval?.let { approval ->
+        LocalMcpApprovalDialog(approval, backend::resolveMcpApproval)
+    }
+}
+
+@Composable
+private fun LocalMcpApprovalDialog(
+    approval: ai.antigem.data.agent.local.LocalChatBackend.PendingMcpApproval,
+    resolve: (Boolean, Boolean) -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { resolve(false, false) },
+        icon = { androidx.compose.material3.Icon(Icons.Outlined.Hub, null, tint = LocalAccent) },
+        title = { Text(L.local.mcp.allowToolCall) },
+        text = {
+            Column {
+                Text(
+                    L.local.mcp.wantsToRun(approval.server + "/" + approval.tool),
+                    fontSize = 13.5.sp, lineHeight = 19.sp
+                )
+                if (approval.arguments.length > 2 && approval.arguments != "{}") {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        approval.arguments.take(600),
+                        fontSize = 11.5.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { resolve(true, false) }) { Text(L.local.mcp.allowOnce, color = LocalAccent) }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { resolve(true, true) }) { Text(L.local.mcp.allowAlways) }
+                TextButton(onClick = { resolve(false, false) }) { Text(L.local.chatUi.cancel) }
+            }
+        }
+    )
 }
 
 @Composable
@@ -492,10 +541,14 @@ fun LocalModelPicker(backend: LocalChatBackend, onDismiss: () -> Unit) {
 internal fun LocalAgentSettingsScreen(section: SettingsSection, open: (SettingsSection) -> Unit, refresh: () -> Unit) {
     val context = LocalContext.current
     ai.antigem.ui.settings.agents.AgentColumn {
-        if (section == SettingsSection.LOCAL_DEFAULTS) {
-            val prefs = remember(context) { LocalAgentPreferences.get(context) }
-            LocalChatSettingsPanel(prefs, model = null)
-        } else LocalModelsPage(section == SettingsSection.LOCAL_RUNTIME, open, refresh)
+        when (section) {
+            SettingsSection.LOCAL_DEFAULTS -> {
+                val prefs = remember(context) { LocalAgentPreferences.get(context) }
+                LocalChatSettingsPanel(prefs, model = null)
+            }
+            SettingsSection.LOCAL_MCP -> LocalMcpPage()
+            else -> LocalModelsPage(section == SettingsSection.LOCAL_RUNTIME, open, refresh)
+        }
     }
 }
 

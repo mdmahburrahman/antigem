@@ -99,6 +99,7 @@ internal fun AgentDirectory(
             child(Icons.Outlined.Memory, LOCAL_RUNTIME)
             child(Icons.Outlined.Download, LOCAL_MODELS)
             child(Icons.Outlined.Tune, LOCAL_DEFAULTS)
+            child(Icons.Outlined.Hub, LOCAL_MCP)
             AgentKind.LOCAL
         }
         ANTIGRAVITY -> {

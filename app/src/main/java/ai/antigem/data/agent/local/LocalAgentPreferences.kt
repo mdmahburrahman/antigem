@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * model list). The context size of each model is kept by the bridge (it is also OpenCode's), see LocalLlmBridgeClient.
  */
 data class LocalChatSettings(
-    /** What the model reads before every chat. Nothing else is added: no app context, no memory, no tools. */
+    /** What the model reads before every chat. Tool instructions are added when MCP is on; no app context or memory. */
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     /** Randomness, 0 (focused) … 2 (wild). */
     val temperature: Double? = null,
@@ -24,10 +24,21 @@ data class LocalChatSettings(
     val thinking: Boolean = false,
     /** Summarize older messages by itself when the chat fills [compactAtPercent] of the context. */
     val autoCompact: Boolean = true,
-    val compactAtPercent: Int = 80
+    val compactAtPercent: Int = 80,
+    /** Let the on-device model call AntiGem's MCP tools (browser, terminal, Android automation, …). */
+    val mcpEnabled: Boolean = true,
+    /** Which MCP servers are offered to the model. */
+    val mcpServers: Set<String> = DEFAULT_MCP_SERVERS,
+    /** How many tool calls one answer may make (safety and context limit). */
+    val mcpMaxCalls: Int = 4,
+    /** Ask before a tool call that can change something (browser/terminal/phone actions). */
+    val mcpConfirmActions: Boolean = true,
+    /** "server/tool" entries the user approved for every time. */
+    val mcpTrustedTools: Set<String> = emptySet()
 ) {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant running on the user's phone. Answer clearly and concisely."
+        val DEFAULT_MCP_SERVERS = setOf("browser_mcp", "terminal_mcp", "android_automation_mcp", "notes_mcp")
     }
 }
 
@@ -49,7 +60,12 @@ class LocalAgentPreferences(context: Context) {
         maxOutput = prefs.getInt(KEY_MAX_OUTPUT, 2048),
         thinking = prefs.getBoolean(KEY_THINKING, false),
         autoCompact = prefs.getBoolean(KEY_AUTO_COMPACT, true),
-        compactAtPercent = prefs.getInt(KEY_COMPACT_AT, 80)
+        compactAtPercent = prefs.getInt(KEY_COMPACT_AT, 80),
+        mcpEnabled = prefs.getBoolean(KEY_MCP_ENABLED, true),
+        mcpServers = prefs.getStringSet(KEY_MCP_SERVERS, null)?.toSet() ?: LocalChatSettings.DEFAULT_MCP_SERVERS,
+        mcpMaxCalls = prefs.getInt(KEY_MCP_MAX_CALLS, 4).coerceIn(1, 8),
+        mcpConfirmActions = prefs.getBoolean(KEY_MCP_CONFIRM, true),
+        mcpTrustedTools = prefs.getStringSet(KEY_MCP_TRUSTED, null)?.toSet().orEmpty()
     )
 
     fun setModel(id: String) {
@@ -58,7 +74,11 @@ class LocalAgentPreferences(context: Context) {
     }
 
     fun update(change: (LocalChatSettings) -> LocalChatSettings) {
-        val s = change(_settings.value)
+        val changed = change(_settings.value)
+        val s = changed.copy(
+            compactAtPercent = changed.compactAtPercent.coerceIn(50, 95),
+            mcpMaxCalls = changed.mcpMaxCalls.coerceIn(1, 8)
+        )
         prefs.edit()
             .putString(KEY_SYSTEM, s.systemPrompt)
             .putFloat(KEY_TEMPERATURE, s.temperature?.toFloat() ?: -1f)
@@ -67,9 +87,14 @@ class LocalAgentPreferences(context: Context) {
             .putInt(KEY_MAX_OUTPUT, s.maxOutput)
             .putBoolean(KEY_THINKING, s.thinking)
             .putBoolean(KEY_AUTO_COMPACT, s.autoCompact)
-            .putInt(KEY_COMPACT_AT, s.compactAtPercent.coerceIn(50, 95))
+            .putInt(KEY_COMPACT_AT, s.compactAtPercent)
+            .putBoolean(KEY_MCP_ENABLED, s.mcpEnabled)
+            .putStringSet(KEY_MCP_SERVERS, s.mcpServers)
+            .putInt(KEY_MCP_MAX_CALLS, s.mcpMaxCalls)
+            .putBoolean(KEY_MCP_CONFIRM, s.mcpConfirmActions)
+            .putStringSet(KEY_MCP_TRUSTED, s.mcpTrustedTools)
             .apply()
-        _settings.value = s.copy(compactAtPercent = s.compactAtPercent.coerceIn(50, 95))
+        _settings.value = s
     }
 
     companion object {
@@ -82,6 +107,11 @@ class LocalAgentPreferences(context: Context) {
         private const val KEY_THINKING = "thinking"
         private const val KEY_AUTO_COMPACT = "auto_compact"
         private const val KEY_COMPACT_AT = "compact_at"
+        private const val KEY_MCP_ENABLED = "mcp_enabled"
+        private const val KEY_MCP_SERVERS = "mcp_servers"
+        private const val KEY_MCP_MAX_CALLS = "mcp_max_calls"
+        private const val KEY_MCP_CONFIRM = "mcp_confirm"
+        private const val KEY_MCP_TRUSTED = "mcp_trusted"
 
         @Volatile private var instance: LocalAgentPreferences? = null
 

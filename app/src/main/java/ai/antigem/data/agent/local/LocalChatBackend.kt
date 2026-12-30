@@ -7,6 +7,9 @@ import ai.antigem.data.agent.queue.PendingMessage
 import ai.antigem.data.agent.queue.QueueTurn
 import ai.antigem.data.agent.AgentChatBackend
 import ai.antigem.data.agent.ChatSessionStore
+import ai.antigem.data.agent.local.LocalMcpBridge
+import org.json.JSONObject
+import java.util.concurrent.CompletableDeferred
 import ai.antigem.data.localllm.LocalLlmBridgeClient
 import ai.antigem.data.localllm.LocalLlmEngine
 import ai.antigem.data.localllm.LocalLlmModel
@@ -97,8 +100,21 @@ class LocalChatBackend(
     /** Tokens the open chat takes in the model's context (after the last answer, or an estimate). */
     val contextUsed: StateFlow<Int> = _contextUsed.asStateFlow()
     private val _notice = MutableStateFlow<String?>(null)
-    /** What the agent is doing besides answering ("Compacting the chat…"). */
+    /** What the agent is doing besides answering ("Compacting the chat…", "Running browser_open_url…"). */
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    /** An MCP tool call waiting for the user's OK (shown by the Local controls strip). */
+    data class PendingMcpApproval(
+        val server: String,
+        val tool: String,
+        val arguments: String,
+        val decision: CompletableDeferred<Boolean>
+    )
+    private val _pendingApproval = MutableStateFlow<PendingMcpApproval?>(null)
+    val pendingApproval: StateFlow<PendingMcpApproval?> = _pendingApproval.asStateFlow()
+
+    /** Whether the current generation is writing a tool request rather than the user-visible answer. */
+    @Volatile private var toolCallStreaming = false
 
     /** The open chat as saved (null: a new chat, nothing sent yet). */
     private var chat: LocalChat? = null
@@ -410,7 +426,29 @@ class LocalChatBackend(
     }
 
     override fun stopStreaming() {
+        _pendingApproval.value?.decision?.complete(false)
         LocalLlmEngine.cancel()
+    }
+
+    /** Called by the approval dialog: allow once (and optionally always for this tool), or deny. */
+    fun resolveMcpApproval(approved: Boolean, always: Boolean = false) {
+        val pending = _pendingApproval.value ?: return
+        if (approved && always) {
+            val key = pending.server + "/" + pending.tool
+            prefs.update { it.copy(mcpTrustedTools = it.mcpTrustedTools + key) }
+        }
+        _pendingApproval.value = null
+        pending.decision.complete(approved)
+    }
+
+    private suspend fun askMcpApproval(server: String, tool: String, args: JSONObject): Boolean {
+        val decision = CompletableDeferred<Boolean>()
+        _pendingApproval.value = PendingMcpApproval(server, tool, args.toString(2), decision)
+        return try {
+            decision.await()
+        } finally {
+            if (_pendingApproval.value?.decision === decision) _pendingApproval.value = null
+        }
     }
 
     /** Summarizes the chat so far (Compact): the model then sees only the summary and what comes next. */
@@ -538,12 +576,39 @@ class LocalChatBackend(
             val guide = AntiGemGuide.local(application, question, model.context.coerceIn(600, 2600))
             visible.dropLast(1) + last.copy(content = "Active AntiGem agent: On-device.\n$guide\n\n$question")
         } ?: visible
-        val req = LocalLlmEngine.Request(
+
+        // Load the selected MCP servers' tool catalogs once per answer.
+        val servers = if (settings.mcpEnabled) settings.mcpServers.filter { it.isNotBlank() }.toSet() else emptySet()
+        val known = mutableSetOf<String>()
+        val catalog = mutableListOf<Pair<String, JSONObject>>()
+        for (server in servers) {
+            val tools = LocalMcpBridge.tools(application, server)
+            for (i in 0 until tools.length()) {
+                val t = tools.optJSONObject(i) ?: continue
+                val name = t.optString("name")
+                if (name.isBlank()) continue
+                known += "$server/$name"
+                catalog += server to t
+                if (catalog.size >= 48) break
+            }
+            if (catalog.size >= 48) break
+        }
+        val system = systemPrompt(settings, summary) + if (servers.isNotEmpty()) {
+            val budget = model.context.coerceIn(600, 32000) / 3
+            "\n\n" + LocalMcpBridge.catalogPrompt(catalog, minOf(2600, maxOf(700, budget))) + """
+Use a tool only when it is needed. To call one, reply with ONLY this JSON and nothing else:
+{"tool_call":{"server":"SERVER","tool":"TOOL","arguments":{}}}
+Wait for the <tool_result> message, then give the final answer. Never invent tool results, and never call a tool that is not listed above. If no tool is needed, answer normally.
+""".trimIndent()
+        } else ""
+
+        val messages = engineMessages(input, model).toMutableList()
+        fun request() = LocalLlmEngine.Request(
             model = model,
             runtimePath = s.runtime.path!!,
             backend = s.backend,
-            system = systemPrompt(settings, summary),
-            messages = engineMessages(input, model),
+            system = system,
+            messages = messages.toList(),
             temperature = settings.temperature,
             topP = settings.topP,
             maxTokens = settings.maxOutput.takeIf { it > 0 },
@@ -556,23 +621,70 @@ class LocalChatBackend(
         val thought = StringBuilder()
         val dirty = java.util.concurrent.atomic.AtomicBoolean(false)
         val started = System.currentTimeMillis()
-        // the screen gets the answer as it grows, a few times a second
+        // the screen gets the answer as it grows, a few times a second (tool-call JSON stays hidden)
         val ticker = backendScope.launch {
             while (isActive) {
                 delay(80)
-                if (dirty.getAndSet(false)) {
+                if (dirty.getAndSet(false) && !toolCallStreaming) {
                     live = synchronized(text) { live?.copy(content = text.toString(), thoughtText = thought.toString().ifEmpty { null }) }
                     if (openId == c.id) emit()
                 }
             }
         }
         try {
-            val r = LocalLlmEngine.generate(req, object : LocalLlmEngine.Sink {
-                override fun onText(delta: String) { synchronized(text) { text.append(delta) }; dirty.set(true) }
-                override fun onThought(delta: String) { synchronized(text) { thought.append(delta) }; dirty.set(true) }
-            })
+            var r: LocalLlmEngine.Result
+            var usedCalls = 0
+            while (true) {
+                synchronized(text) { text.setLength(0); thought.setLength(0) }
+                toolCallStreaming = false
+                val sink = object : LocalLlmEngine.Sink {
+                    override fun onText(delta: String) {
+                        synchronized(text) {
+                            text.append(delta)
+                            val s0 = text.toString().trimStart()
+                            if (s0.startsWith("{") || s0.startsWith("```") || s0.contains("\"tool_call\"")) toolCallStreaming = true
+                        }
+                        dirty.set(true)
+                    }
+                    override fun onThought(delta: String) { synchronized(text) { thought.append(delta) }; dirty.set(true) }
+                }
+                r = LocalLlmEngine.generate(request(), sink)
+                val call = LocalMcpBridge.parseToolCall(r.text, servers)
+                if (call == null || usedCalls >= settings.mcpMaxCalls) {
+                    if (call != null) {
+                        // out of calls: ask for the final answer using what the tools already returned
+                        messages += LocalLlmEngine.ChatMessage("assistant", r.text.trim())
+                        messages += LocalLlmEngine.ChatMessage("user", "You have used all allowed tool calls. Answer now with what you know; do not call another tool.")
+                        synchronized(text) { text.setLength(0); thought.setLength(0) }
+                        toolCallStreaming = false
+                        r = LocalLlmEngine.generate(request(), sink)
+                    }
+                    break
+                }
+                usedCalls++
+                val key = call.server + "/" + call.tool
+                val resultText = if (key !in known) {
+                    "Tool '$key' is not available. Choose only from the listed tools."
+                } else {
+                    val allow = !settings.mcpConfirmActions || LocalMcpBridge.isReadOnly(call.tool) || key in settings.mcpTrustedTools ||
+                        askMcpApproval(call.server, call.tool, call.arguments)
+                    if (!allow) {
+                        "The user denied '$key'. Do not retry it; answer without this tool."
+                    } else {
+                        _notice.value = L.local.mcp.runningTool(key)
+                        try {
+                            LocalMcpBridge.formatResult(LocalMcpBridge.call(application, call.server, call.tool, call.arguments))
+                        } finally {
+                            _notice.value = null
+                        }
+                    }
+                }
+                messages += LocalLlmEngine.ChatMessage("assistant", r.text.trim())
+                messages += LocalLlmEngine.ChatMessage("user", "<tool_result server=\"${call.server}\" tool=\"${call.tool}\">\n$resultText\n</tool_result>")
+            }
+            val answer = r.text.trim().ifEmpty { "I couldn't produce an answer. Please try again." }
             val msg = LocalMessage(
-                id = live?.id ?: UUID.randomUUID().toString(), role = "assistant", content = r.text.trim(),
+                id = live?.id ?: UUID.randomUUID().toString(), role = "assistant", content = answer,
                 thought = r.thought.trim().ifEmpty { null }, totalTokens = r.totalTokens, outputTokens = r.completionTokens,
                 durationMs = System.currentTimeMillis() - started, modelId = model.id
             )
@@ -588,7 +700,8 @@ class LocalChatBackend(
         } catch (e: java.util.concurrent.CancellationException) {
             // Stop (while loading or answering): nothing is saved, the message can be sent again
             live = null
-            if (text.isNotEmpty()) save(c.copy(messages = c.messages + LocalMessage(id = UUID.randomUUID().toString(), role = "assistant", content = text.toString().trim(), modelId = model.id), updatedAt = now()))
+            _notice.value = null
+            if (text.isNotEmpty() && !toolCallStreaming) save(c.copy(messages = c.messages + LocalMessage(id = UUID.randomUUID().toString(), role = "assistant", content = text.toString().trim(), modelId = model.id), updatedAt = now()))
             return Outcome.Done
         } catch (e: LocalLlmEngine.ContextOverflowException) {
             return Outcome.Overflow(e.message ?: L.agent.localChatBackend.theChatNoLongerFitsIn)
@@ -597,6 +710,8 @@ class LocalChatBackend(
             fail(c, e.message ?: L.agent.localChatBackend.theModelFailed, partial = text.toString())
             return Outcome.Done
         } finally {
+            toolCallStreaming = false
+            _pendingApproval.value = null
             ticker.cancel()
         }
     }
