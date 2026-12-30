@@ -94,16 +94,14 @@ internal fun LocalMcpPage() {
                     modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
                 servers.forEach { server ->
                     val title = if (server.title.isNotBlank()) server.title else server.name
-                    Column(Modifier.searchableSetting(SettingsSection.LOCAL_MCP, title, keywords = "mcp " + server.name)) {
-                        SettingsSwitch(
-                            title,
-                            server.name in settings.mcpServers,
-                            { toggle(server.name) },
-                            enabled = settings.mcpEnabled,
-                            hint = server.subtitle,
-                            horizontalPadding = 0.dp
-                        )
-                    }
+                    SettingsSwitch(
+                        title,
+                        server.name in settings.mcpServers,
+                        { toggle(server.name) },
+                        enabled = settings.mcpEnabled,
+                        hint = server.subtitle,
+                        horizontalPadding = 0.dp
+                    )
                 }
             }
         }
